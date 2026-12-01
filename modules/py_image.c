@@ -3528,7 +3528,10 @@ static const qstr apriltag_fields[] = {
 };
 
 static mp_obj_t py_image_find_apriltags(size_t n_args, const mp_obj_t *pos_args, mp_map_t *kw_args) {
-    enum { ARG_roi, ARG_families, ARG_fx, ARG_fy, ARG_cx, ARG_cy };
+    enum {
+        ARG_roi, ARG_families, ARG_fx, ARG_fy, ARG_cx, ARG_cy,
+        ARG_k1, ARG_k2, ARG_p1, ARG_p2, ARG_k3, ARG_tag_size
+    };
     static const mp_arg_t allowed_args[] = {
         { MP_QSTR_roi,      MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
         { MP_QSTR_families, MP_ARG_INT | MP_ARG_KW_ONLY, {.u_int = TAG36H11} },
@@ -3536,6 +3539,12 @@ static mp_obj_t py_image_find_apriltags(size_t n_args, const mp_obj_t *pos_args,
         { MP_QSTR_fy,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
         { MP_QSTR_cx,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
         { MP_QSTR_cy,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_k1,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_k2,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_p1,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_p2,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_k3,       MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
+        { MP_QSTR_tag_size, MP_ARG_OBJ | MP_ARG_KW_ONLY, {.u_rom_obj = MP_ROM_NONE} },
     };
     image_t *image = py_helper_arg_to_image(pos_args[0], ARG_IMAGE_ANY);
     mp_arg_val_t args[MP_ARRAY_SIZE(allowed_args)];
@@ -3557,9 +3566,18 @@ static mp_obj_t py_image_find_apriltags(size_t n_args, const mp_obj_t *pos_args,
     float cx = py_helper_arg_to_float(args[ARG_cx].u_obj, image->w * 0.5f);
     // Use the image versus the roi here since the image should be projected from the camera center.
     float cy = py_helper_arg_to_float(args[ARG_cy].u_obj, image->h * 0.5f);
+    // Lens distortion coefficients (OpenCV's Brown-Conrady model). No distortion by default.
+    float k1 = py_helper_arg_to_float(args[ARG_k1].u_obj, 0.0f);
+    float k2 = py_helper_arg_to_float(args[ARG_k2].u_obj, 0.0f);
+    float p1 = py_helper_arg_to_float(args[ARG_p1].u_obj, 0.0f);
+    float p2 = py_helper_arg_to_float(args[ARG_p2].u_obj, 0.0f);
+    float k3 = py_helper_arg_to_float(args[ARG_k3].u_obj, 0.0f);
+    // Translation has the same units as the tag size. Defaults to 2 (tag corners at +/-1).
+    float tag_size = py_helper_arg_to_float(args[ARG_tag_size].u_obj, 2.0f);
+    PY_ASSERT_TRUE_MSG(tag_size > 0.0f, "The tag size must be > 0.");
 
     list_t out;
-    imlib_find_apriltags(&out, image, &roi, families, fx, fy, cx, cy);
+    imlib_find_apriltags(&out, image, &roi, families, fx, fy, cx, cy, k1, k2, p1, p2, k3, tag_size);
 
     mp_obj_list_t *objects_list = mp_obj_new_list(list_size(&out), NULL);
     for (size_t i = 0; list_size(&out); i++) {
