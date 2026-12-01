@@ -46,7 +46,7 @@ size_t whycon_state_size(const whycon_config_t *cfg)
 
 size_t whycon_work_size(int width, int height)
 {
-    return (size_t)width * (size_t)height * (sizeof(int32_t) + sizeof(uint8_t));
+    return (size_t)width * (size_t)height;
 }
 
 whycon_t *whycon_init(void *state, const whycon_config_t *cfg)
@@ -89,8 +89,7 @@ whycon_t *whycon_init(void *state, const whycon_config_t *cfg)
 
 void whycon_set_work(whycon_t *w, void *work)
 {
-    w->queue = (int32_t *)work;
-    w->labels = (uint8_t *)(w->queue + (size_t)w->cfg.width * (size_t)w->cfg.height);
+    w->labels = (uint8_t *)work;
     whycon_labels_clear(w);
 }
 

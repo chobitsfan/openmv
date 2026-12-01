@@ -74,14 +74,15 @@ bool whycon_config_valid(const whycon_config_t *cfg);
 /* size of the memory for whycon_init, 0 if the configuration is not valid */
 size_t whycon_state_size(const whycon_config_t *cfg);
 
-/* size of the memory for whycon_set_work, 5 bytes per pixel */
+/* size of the memory for whycon_set_work, 1 byte per pixel */
 size_t whycon_work_size(int width, int height);
 
 /* create a detector in the memory of whycon_state_size bytes aligned as for malloc, NULL on failure */
 whycon_t *whycon_init(void *state, const whycon_config_t *cfg);
 
-/* Set the work memory of whycon_work_size bytes aligned to 4 bytes. It has to stay untouched until
-   the last call of whycon_process or until it is set again, e.g. newly allocated for each frame. */
+/* Set the work memory of whycon_work_size bytes of any alignment. It has to stay untouched until the
+   last call of whycon_process or until it is set again, e.g. newly allocated for each frame. It is
+   accessed randomly, so it should be in a fast memory. */
 void whycon_set_work(whycon_t *w, void *work);
 
 /* Detect markers in the next frame, returns their number. Markers are tracked between frames and

@@ -44,6 +44,7 @@ void whycon_calc_orientation(const float normal[3], whycon_marker_t *marker);
 
 typedef struct {
     int x, y;                       // center of the bounding box
+    int start;                      // position of the first examined pixel
     int size;                       // number of pixels
     int minx, maxx, miny, maxy;     // bounding box
     int mean;                       // mean brightness
@@ -63,9 +64,7 @@ typedef struct {
 struct whycon {
     whycon_config_t cfg;
     int num_found;
-    uint8_t *labels;                // state of pixels, width * height
-    int32_t *queue;                 // positions of pixels of the examined segments, width * height
-    int queue_start, queue_end, queue_old_start;
+    uint8_t *labels;                // color of pixels and progress of the flood fill, width * height
     int num_segments;               // number of segments examined in the current call
     whycon_detector_t *detectors;   // cfg.num_markers
     int32_t *found;                 // indices of detectors with markers found in the last frame

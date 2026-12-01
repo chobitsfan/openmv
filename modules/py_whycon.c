@@ -101,7 +101,8 @@ static mp_obj_t py_whycon_find(mp_obj_t self_in, mp_obj_t image_in) {
     }
 
     // Needed only during the call. Nothing may raise an exception until it is released.
-    void *work = uma_malloc(whycon_work_size(self->width, self->height), UMA_CACHE | UMA_MAYBE);
+    // It is accessed randomly, so prefer DTCM, the default pool is used if it doesn't fit.
+    void *work = uma_malloc(whycon_work_size(self->width, self->height), UMA_DTCM | UMA_CACHE | UMA_MAYBE);
     if (!work) {
         mp_raise_msg(&mp_type_MemoryError, MP_ERROR_TEXT("Not enough memory for the detector"));
     }

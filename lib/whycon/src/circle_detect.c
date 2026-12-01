@@ -3,12 +3,17 @@
 
 #include "whycon/whycon_internal.h"
 
-/* states of pixels */
+/* labels of pixels: color, direction from which the flood fill came and progress */
 enum {
     UNKNOWN = 0,
-    BLACK = 1,      // thresholded, does not belong to any segment yet
+    BLACK = 1,
     WHITE = 2,
-    DONE = 3        // belongs to an examined segment or to the border of the image
+    COLOR_MASK = 3,
+    DIR_SHIFT = 2,
+    DONE = 1 << 4,      // belongs to an examined segment
+    PASS_1 = 1 << 5,    // visited again for moments
+    PASS_2 = 1 << 6,    // and for painting
+    BORDER = 0xFF
 };
 
 /* inner vs. outer circle diameter */
@@ -24,12 +29,12 @@ void whycon_labels_clear(whycon_t *w)
     uint8_t *labels = w->labels;
 
     memset(labels, UNKNOWN, (size_t)width * (size_t)height);
-    memset(labels, DONE, (size_t)width);
-    memset(labels + (size_t)(height - 1) * (size_t)width, DONE, (size_t)width);
+    memset(labels, BORDER, (size_t)width);
+    memset(labels + (size_t)(height - 1) * (size_t)width, BORDER, (size_t)width);
     for (int i = 0; i < height; i++)
     {
-        labels[width * i] = DONE;
-        labels[width * i + width - 1] = DONE;
+        labels[width * i] = BORDER;
+        labels[width * i + width - 1] = BORDER;
     }
 }
 
@@ -64,48 +69,68 @@ static void change_threshold(whycon_detector_t *d)
         d->num_failed = 0;
 }
 
-/* add a neighbour to the queue if it belongs to the segment */
-static inline bool visit(whycon_t *w, const uint8_t *image, int pos, uint8_t type, int threshold)
-{
-    if (w->labels[pos] == UNKNOWN)
-        w->labels[pos] = (image[pos] > threshold) ? WHITE : BLACK;
-    if (w->labels[pos] != type)
-        return false;
+/* Flood fill without a queue or a stack: label of each pixel holds the direction it was entered from, so that
+   the way back is known. ACCEPT is a condition for a neighbour at npos and sets its new label without the
+   direction, VISIT is executed for each pixel at x, y, pos. */
+#define FLOOD_FILL(w, start, START_LABEL, ACCEPT, VISIT) \
+    do { \
+        const int offset_[4] = {1, -(w)->cfg.width, -1, (w)->cfg.width}; \
+        static const int8_t dx_[4] = {1, 0, -1, 0}; \
+        static const int8_t dy_[4] = {0, -1, 0, 1}; \
+        uint8_t *const labels = (w)->labels; \
+        int pos = (start), x = pos % (w)->cfg.width, y = pos / (w)->cfg.width, d_ = 0; \
+        labels[pos] = (START_LABEL); \
+        VISIT; \
+        for (;;) { \
+            if (d_ < 4) { \
+                const int npos = pos + offset_[d_]; \
+                uint8_t new_label = 0; \
+                if (ACCEPT) { \
+                    labels[npos] = (uint8_t)(new_label | (d_ << DIR_SHIFT)); \
+                    pos = npos; x += dx_[d_]; y += dy_[d_]; d_ = 0; \
+                    VISIT; \
+                } else { \
+                    d_++; \
+                } \
+            } else { \
+                if (pos == (start)) break; \
+                d_ = (labels[pos] >> DIR_SHIFT) & 3; \
+                pos -= offset_[d_]; x -= dx_[d_]; y -= dy_[d_]; d_++; \
+            } \
+        } \
+    } while (0)
 
-    w->labels[pos] = DONE;
-    w->queue[w->queue_end++] = pos;
-    return true;
+static inline uint8_t classify(uint8_t *label, uint8_t value, int threshold)
+{
+    if (*label == UNKNOWN)
+        *label = (value > threshold) ? WHITE : BLACK;
+    return *label;
 }
 
 /* local pattern search by flood fill - implements Algorithm 1 of [1] */
 static bool examine_segment(whycon_t *w, const uint8_t *image, int start, int threshold, whycon_segment_t *seg)
 {
-    const int width = w->cfg.width;
     const uint8_t type = w->labels[start];
-    int minx = start % width, maxx = minx;
-    int miny = start / width, maxy = miny;
+    const uint8_t done = (uint8_t)(type | DONE);
+    int minx = w->cfg.width, maxx = -1, miny = w->cfg.height, maxy = -1;
+    int size = 0;
+    uint32_t sum = 0;
 
-    w->queue_old_start = w->queue_start;
     w->num_segments++;
-    w->labels[start] = DONE;
-    w->queue[w->queue_end++] = start;
+    FLOOD_FILL(w, start, done,
+        (classify(&labels[npos], image[npos], threshold) == type && (new_label = done)),
+        {
+            size++;
+            sum += image[pos];
+            if (x < minx) minx = x;
+            if (x > maxx) maxx = x;
+            if (y < miny) miny = y;
+            if (y > maxy) maxy = y;
+        });
 
-    while (w->queue_end > w->queue_start)
-    {
-        const int pos = w->queue[w->queue_start++];
-
-        if (visit(w, image, pos + 1, type, threshold))
-            maxx = max_int(maxx, (pos + 1) % width);
-        if (visit(w, image, pos - 1, type, threshold))
-            minx = min_int(minx, (pos - 1) % width);
-        if (visit(w, image, pos - width, type, threshold))
-            miny = min_int(miny, (pos - width) / width);
-        if (visit(w, image, pos + width, type, threshold))
-            maxy = max_int(maxy, (pos + width) / width);
-    }
-
-    seg->size = w->queue_end - w->queue_old_start;
-    if (seg->size <= w->cfg.min_size)
+    seg->start = start;
+    seg->size = size;
+    if (size <= w->cfg.min_size)
         return false;
 
     seg->minx = minx;
@@ -114,12 +139,7 @@ static bool examine_segment(whycon_t *w, const uint8_t *image, int start, int th
     seg->maxy = maxy;
     seg->x = (maxx + minx) / 2;
     seg->y = (maxy + miny) / 2;
-
-    uint32_t sum = 0;
-    for (int p = w->queue_old_start; p < w->queue_end; p++)
-        sum += image[w->queue[p]];
-    seg->mean = (int)(sum / (uint32_t)seg->size);
-
+    seg->mean = (int)(sum / (uint32_t)size);
     return true;
 }
 
@@ -129,20 +149,28 @@ typedef struct {
     int64_t x, y, xx, xy, yy;
 } moments_t;
 
-static void add_moments(const whycon_t *w, int from, int to, moments_t *m)
+static void add_moments(whycon_t *w, int start, moments_t *m)
 {
-    const int width = w->cfg.width;
-    for (int p = from; p < to; p++)
-    {
-        const int pos = w->queue[p];
-        const int y = pos / width - m->oy;
-        const int x = pos % width - m->ox;
-        m->x += x;
-        m->y += y;
-        m->xx += x * x;
-        m->xy += x * y;
-        m->yy += y * y;
-    }
+    const uint8_t done = (uint8_t)((w->labels[start] & COLOR_MASK) | DONE);
+    FLOOD_FILL(w, start, (uint8_t)(done | PASS_1),
+        ((labels[npos] & (COLOR_MASK | DONE | PASS_1)) == done && (new_label = (uint8_t)(done | PASS_1))),
+        {
+            const int rx = x - m->ox;
+            const int ry = y - m->oy;
+            m->x += rx;
+            m->y += ry;
+            m->xx += rx * rx;
+            m->xy += rx * ry;
+            m->yy += ry * ry;
+        });
+}
+
+static void paint_segment(whycon_t *w, int start, uint8_t *overlay, uint8_t value)
+{
+    const uint8_t done = (uint8_t)((w->labels[start] & COLOR_MASK) | DONE);
+    FLOOD_FILL(w, start, (uint8_t)(done | PASS_2),
+        ((labels[npos] & (COLOR_MASK | DONE | PASS_2)) == done && (new_label = (uint8_t)(done | PASS_2))),
+        overlay[pos] = value);
 }
 
 /* calculate the ellipse by means of eigenvalue decomposition, see 3.3 of [1] */
@@ -202,7 +230,6 @@ static bool examine_candidate(whycon_t *w, whycon_detector_t *d, const uint8_t *
     const whycon_config_t *cfg = &w->cfg;
     whycon_segment_t inner;
 
-    w->queue_start = w->queue_end = 0;
     if (!examine_segment(w, image, start, d->threshold, outer))
         return false;
 
@@ -234,13 +261,13 @@ static bool examine_candidate(whycon_t *w, whycon_detector_t *d, const uint8_t *
     // inner ellipse and outer ellipse including the inner one, coordinates relative to
     // the center keep the precision independent of the position in the image
     moments_t m = {.ox = outer->x, .oy = outer->y};
-    add_moments(w, w->queue_old_start, w->queue_end, &m);
+    add_moments(w, inner.start, &m);
     calc_ellipse(&m, inner.size, inner_e);
-    add_moments(w, 0, w->queue_old_start, &m);
-    calc_ellipse(&m, w->queue_end, outer_e);
+    add_moments(w, outer->start, &m);
+    calc_ellipse(&m, outer->size + inner.size, outer_e);
 
     // circularity
-    const float circularity = WHYCON_PI * 4 * outer_e->m0 * outer_e->m1 / (float)w->queue_end;
+    const float circularity = WHYCON_PI * 4 * outer_e->m0 * outer_e->m1 / (float)(outer->size + inner.size);
     if (!(fabsf(circularity - 1) < cfg->final_circularity_tolerance / 100))
         return false;
 
@@ -436,10 +463,9 @@ void whycon_find_marker(whycon_t *w, whycon_detector_t *d, const uint8_t *image,
 
     if (d->valid && overlay != NULL)
     {
-        for (int p = w->queue_old_start; p < w->queue_end; p++)
-            overlay[w->queue[p]] = 0;
-        for (int p = 0; draw_segments && p < w->queue_old_start; p++)
-            overlay[w->queue[p]] = 255;
+        paint_segment(w, d->inner.start, overlay, 0);
+        if (draw_segments)
+            paint_segment(w, outer.start, overlay, 255);
     }
 
     labels_cleanup(w, d);
