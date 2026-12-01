@@ -42,6 +42,7 @@ typedef struct {
     float circle_diameter;                  // outer diameter of the black circle [m]
     int num_markers;                        // max number of markers to track
     int min_size;                           // min size of a segment [px]
+    int max_diameter;                       // max width and height of a marker in the image [px], 0 if not limited
     float final_circularity_tolerance;      // [%]
     float area_ratio_tolerance;             // [%]
     float center_distance_tolerance_ratio;  // [%]

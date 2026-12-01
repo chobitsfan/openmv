@@ -27,6 +27,7 @@ bool whycon_config_valid(const whycon_config_t *cfg)
         && cfg->height >= 1 && cfg->height <= WHYCON_MAX_IMAGE_DIM
         && cfg->fx > 0 && cfg->fy > 0
         && cfg->circle_diameter > 0
+        && cfg->max_diameter >= 0
         && cfg->num_markers >= 1 && cfg->num_markers <= WHYCON_MAX_MARKERS
         && cfg->id_bits >= WHYCON_MIN_ID_BITS && cfg->id_bits <= WHYCON_MAX_ID_BITS
         && cfg->id_samples >= 2 * cfg->id_bits && cfg->id_samples <= WHYCON_MAX_ID_SAMPLES;

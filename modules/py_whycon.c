@@ -25,10 +25,12 @@ static const qstr py_whycon_fields[] = {
 };
 
 // whycon.Detector(width, height, fx, fy, cx, cy, *, dist=(k1, k2, p1, p2, k3), diameter=0.122, ...)
+// diameter is the size of the marker in meters, max_diameter the limit of its size in the image in
+// pixels, 0 is no limit. The limit makes the search of an image without markers faster.
 static mp_obj_t py_whycon_make_new(const mp_obj_type_t *type, size_t n_args, size_t n_kw, const mp_obj_t *all_args) {
     enum {
         ARG_width, ARG_height, ARG_fx, ARG_fy, ARG_cx, ARG_cy,
-        ARG_dist, ARG_diameter, ARG_num_markers, ARG_min_size,
+        ARG_dist, ARG_diameter, ARG_num_markers, ARG_min_size, ARG_max_diameter,
         ARG_identify, ARG_id_bits, ARG_id_samples, ARG_hamming_dist,
         ARG_circularity_tolerance, ARG_area_ratio_tolerance,
         ARG_center_tolerance_ratio, ARG_center_tolerance_abs,
@@ -44,6 +46,7 @@ static mp_obj_t py_whycon_make_new(const mp_obj_type_t *type, size_t n_args, siz
         { MP_QSTR_diameter,               MP_ARG_OBJ | MP_ARG_KW_ONLY,  {.u_rom_obj = MP_ROM_NONE} },
         { MP_QSTR_num_markers,            MP_ARG_INT | MP_ARG_KW_ONLY,  {.u_int = 1} },
         { MP_QSTR_min_size,               MP_ARG_INT | MP_ARG_KW_ONLY,  {.u_int = 30} },
+        { MP_QSTR_max_diameter,           MP_ARG_INT | MP_ARG_KW_ONLY,  {.u_int = 0} },
         { MP_QSTR_identify,               MP_ARG_BOOL | MP_ARG_KW_ONLY, {.u_bool = true} },
         { MP_QSTR_id_bits,                MP_ARG_INT | MP_ARG_KW_ONLY,  {.u_int = 4} },
         { MP_QSTR_id_samples,             MP_ARG_INT | MP_ARG_KW_ONLY,  {.u_int = 360} },
@@ -67,6 +70,7 @@ static mp_obj_t py_whycon_make_new(const mp_obj_type_t *type, size_t n_args, siz
     cfg.circle_diameter = py_helper_arg_to_float(args[ARG_diameter].u_obj, cfg.circle_diameter);
     cfg.num_markers = args[ARG_num_markers].u_int;
     cfg.min_size = args[ARG_min_size].u_int;
+    cfg.max_diameter = args[ARG_max_diameter].u_int;
     cfg.identify = args[ARG_identify].u_bool;
     cfg.id_bits = args[ARG_id_bits].u_int;
     cfg.id_samples = args[ARG_id_samples].u_int;

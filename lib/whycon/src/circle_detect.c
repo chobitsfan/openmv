@@ -1,3 +1,4 @@
+#include <limits.h>
 #include <math.h>
 #include <string.h>
 
@@ -13,6 +14,7 @@ enum {
     DONE = 1 << 4,      // belongs to an examined segment
     PASS_1 = 1 << 5,    // visited again for moments
     PASS_2 = 1 << 6,    // and for painting
+    TOO_BIG = 1 << 7,   // belongs to a segment over the limit of size, only a part of it has been visited
     BORDER = 0xFF
 };
 
@@ -71,8 +73,9 @@ static void change_threshold(whycon_detector_t *d)
 
 /* Flood fill without a queue or a stack: label of each pixel holds the direction it was entered from, so that
    the way back is known. ACCEPT is a condition for a neighbour at npos and sets its new label without the
-   direction, VISIT is executed for each pixel at x, y, pos. */
-#define FLOOD_FILL(w, start, START_LABEL, ACCEPT, VISIT) \
+   direction, VISIT is executed for each pixel at x, y, pos. The fill ends early if a neighbour which was not
+   accepted meets the condition STOP, or by a break in VISIT. */
+#define FLOOD_FILL(w, start, START_LABEL, ACCEPT, STOP, VISIT) \
     do { \
         const int offset_[4] = {1, -(w)->cfg.width, -1, (w)->cfg.width}; \
         static const int8_t dx_[4] = {1, 0, -1, 0}; \
@@ -89,6 +92,8 @@ static void change_threshold(whycon_detector_t *d)
                     labels[npos] = (uint8_t)(new_label | (d_ << DIR_SHIFT)); \
                     pos = npos; x += dx_[d_]; y += dy_[d_]; d_ = 0; \
                     VISIT; \
+                } else if (STOP) { \
+                    break; \
                 } else { \
                     d_++; \
                 } \
@@ -107,26 +112,50 @@ static inline uint8_t classify(uint8_t *label, uint8_t value, int threshold)
     return *label;
 }
 
-/* local pattern search by flood fill - implements Algorithm 1 of [1] */
+/* whether the pixel belongs to a segment of the color over the limit of size */
+static inline bool is_too_big(uint8_t label, uint8_t color)
+{
+    return label >= TOO_BIG && (label & (COLOR_MASK | DONE)) == (color | DONE);
+}
+
+/* Local pattern search by flood fill - implements Algorithm 1 of [1]. The fill of a segment over the limit
+   of size ends early. Its visited pixels are marked so that the rest is not taken for another segment. */
 static bool examine_segment(whycon_t *w, const uint8_t *image, int start, int threshold, whycon_segment_t *seg)
 {
     const uint8_t type = w->labels[start];
     const uint8_t done = (uint8_t)(type | DONE);
+    const int limit = (w->cfg.max_diameter > 0) ? w->cfg.max_diameter : INT_MAX;
     int minx = w->cfg.width, maxx = -1, miny = w->cfg.height, maxy = -1;
     int size = 0;
     uint32_t sum = 0;
+    bool too_big = false;
 
     w->num_segments++;
     FLOOD_FILL(w, start, done,
         (classify(&labels[npos], image[npos], threshold) == type && (new_label = done)),
+        (is_too_big(labels[npos], type) && (too_big = true)),
         {
             size++;
             sum += image[pos];
-            if (x < minx) minx = x;
-            if (x > maxx) maxx = x;
-            if (y < miny) miny = y;
-            if (y > maxy) maxy = y;
+            if (x < minx || x > maxx || y < miny || y > maxy) {
+                minx = min_int(minx, x);
+                maxx = max_int(maxx, x);
+                miny = min_int(miny, y);
+                maxy = max_int(maxy, y);
+                if (maxx - minx >= limit || maxy - miny >= limit) {
+                    too_big = true;
+                    break;
+                }
+            }
         });
+
+    if (too_big)
+    {
+        FLOOD_FILL(w, start, (uint8_t)(done | TOO_BIG),
+            ((labels[npos] & (COLOR_MASK | DONE | TOO_BIG)) == done && (new_label = (uint8_t)(done | TOO_BIG))),
+            false, (void)0);
+        return false;
+    }
 
     seg->start = start;
     seg->size = size;
@@ -154,6 +183,7 @@ static void add_moments(whycon_t *w, int start, moments_t *m)
     const uint8_t done = (uint8_t)((w->labels[start] & COLOR_MASK) | DONE);
     FLOOD_FILL(w, start, (uint8_t)(done | PASS_1),
         ((labels[npos] & (COLOR_MASK | DONE | PASS_1)) == done && (new_label = (uint8_t)(done | PASS_1))),
+        false,
         {
             const int rx = x - m->ox;
             const int ry = y - m->oy;
@@ -170,6 +200,7 @@ static void paint_segment(whycon_t *w, int start, uint8_t *overlay, uint8_t valu
     const uint8_t done = (uint8_t)((w->labels[start] & COLOR_MASK) | DONE);
     FLOOD_FILL(w, start, (uint8_t)(done | PASS_2),
         ((labels[npos] & (COLOR_MASK | DONE | PASS_2)) == done && (new_label = (uint8_t)(done | PASS_2))),
+        false,
         overlay[pos] = value);
 }
 
@@ -416,7 +447,13 @@ void whycon_find_marker(whycon_t *w, whycon_detector_t *d, const uint8_t *image,
     {
         if (w->labels[pos] == UNKNOWN && image[pos] < d->threshold)
             w->labels[pos] = BLACK;
-        if (w->labels[pos] == BLACK)
+        if (w->labels[pos] == BLACK
+            && (is_too_big(w->labels[pos - 1], BLACK) || is_too_big(w->labels[pos - width], BLACK)))
+        {
+            // the rest of a segment over the limit of size, there is no need to fill it
+            w->labels[pos] = BLACK | DONE | TOO_BIG;
+        }
+        else if (w->labels[pos] == BLACK)
         {
             found = examine_candidate(w, d, image, pos, &outer, &outer_e, &inner_e);
             if (found || tracking)
